@@ -79,7 +79,13 @@ export const getAIAction = async (prompt: string, trainsets: Trainset[]): Promis
                   description: "Parameters for the action",
                   properties: {
                     trainId: { type: Type.STRING },
-                    updates: { type: Type.OBJECT, properties: { status: { type: Type.STRING }, line: { type: Type.STRING } } },
+                    updates: { 
+                      type: Type.OBJECT, 
+                      properties: { 
+                        status: { type: Type.STRING }, 
+                        line: { type: Type.STRING } 
+                      } 
+                    },
                     text: { type: Type.STRING },
                     message: { type: Type.STRING },
                     field: { type: Type.STRING },
@@ -93,7 +99,7 @@ export const getAIAction = async (prompt: string, trainsets: Trainset[]): Promis
             confirmationText: { type: Type.STRING },
             trainId: { type: Type.STRING }
           },
-          required: ["action", "payload", "confirmationText"]
+          required: ["action", "confirmationText"]
         }
       },
     });

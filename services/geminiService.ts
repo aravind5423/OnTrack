@@ -2,17 +2,17 @@ import { GoogleGenAI, Type } from "@google/genai";
 import { Trainset, AIAction, SchedulePlan, ServiceStatus, Line, GroundingChunk } from '../types';
 
 /**
- * Creates a fresh instance of the AI client.
- * Guidelines suggest creating this per-request to ensure the most up-to-date API key is used.
+ * Creates a fresh instance of the AI client using the environment variable.
  */
 function createAiClient(): GoogleGenAI {
   const apiKey = process.env.API_KEY;
-  if (!apiKey || apiKey.trim() === '') {
-    throw new Error("API_KEY is missing. Please ensure it is set in your environment variables (e.g., Vercel Dashboard).");
+  if (!apiKey) {
+    console.warn("Gemini API Key is missing. Check your environment variables / Vercel settings.");
   }
-  return new GoogleGenAI({ apiKey });
+  return new GoogleGenAI({ apiKey: apiKey || '' });
 }
 
+// Basic/General tasks use gemini-3-flash-preview (Free Tier optimized)
 const MODEL_NAME = "gemini-3-flash-preview";
 
 const systemInstruction = `You are OnTrack, an elite AI fleet assistant for Kochi Metro.
@@ -25,31 +25,8 @@ FLEET RULES & ENUMS:
 4. If a user asks to move a train to a specific line, you must update the "line" property AND change "status" to "Revenue Service".
 5. Trains with active Alerts (Open Job Cards, Expired Certs) CANNOT be moved to "Revenue Service". Return an ERROR action instead.
 
-RESPONSE FORMAT:
-You must return a raw JSON object with this exact structure:
-{
-  "action": {
-    "action": "UPDATE_TRAIN",
-    "payload": {
-      "trainId": "T-101",
-      "updates": {
-        "status": "Revenue Service",
-        "line": "Blue Line"
-      }
-    }
-  },
-  "confirmationText": "T-101 successfully scheduled for Blue Line induction.",
-  "trainId": "T-101"
-}
-
-OTHER ACTIONS:
-- "APPLY_FILTER": payload { "field": "status", "value": "Maintenance" }
-- "CLEAR_FILTER": payload {}
-- "SHOW_FORM": payload { "formType": "RENEW_CERTIFICATE", "trainId": "T-101", "details": { "department": "Rolling-Stock" } }
-- "CHAT": payload { "text": "Explanation of rail logic" }
-- "ERROR": payload { "message": "Why the action was blocked" }
-
-Always use the full string values for Enums (e.g. "Revenue Service" not "revenue").`;
+Always use the full string values for Enums (e.g. "Revenue Service" not "revenue").
+If the user asks a general question, use the "CHAT" action.`;
 
 export interface AIResponse {
   action: AIAction;
@@ -58,34 +35,27 @@ export interface AIResponse {
   sources?: GroundingChunk[];
 }
 
-/**
- * Robustly extracts and parses JSON from a string that might contain markdown or conversational filler.
- */
 function extractAndParseJSON(input: any) {
-  // Ensure we are working with a string
   const text = input ? String(input) : "";
-  
-  if (!text) {
-    throw new Error("Empty or invalid input for JSON parsing.");
-  }
+  if (!text) throw new Error("No text content returned from the model.");
 
   try {
-    // Attempt direct parse first
     return JSON.parse(text);
   } catch (e) {
-    // Try to find the first '{' and last '}'
+    // Fallback: look for JSON blocks if standard parsing fails
     const start = text.indexOf('{');
     const end = text.lastIndexOf('}');
-    
     if (start !== -1 && end !== -1) {
       const jsonSnippet = text.substring(start, end + 1);
       try {
         return JSON.parse(jsonSnippet);
       } catch (innerError) {
-        throw new Error("Extracted JSON snippet is malformed.");
+        console.error("Malformed JSON snippet:", jsonSnippet);
+        throw new Error("AI returned malformed JSON.");
       }
     }
-    throw new Error("No JSON structure found in response text.");
+    console.error("Raw response text:", text);
+    throw new Error("No valid JSON found in AI response.");
   }
 }
 
@@ -98,35 +68,60 @@ export const getAIAction = async (prompt: string, trainsets: Trainset[]): Promis
       config: {
         responseMimeType: "application/json",
         systemInstruction: systemInstruction,
-        tools: [{ googleSearch: {} }],
         temperature: 0.1,
+        tools: [{ googleSearch: {} }],
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            action: {
+              type: Type.OBJECT,
+              properties: {
+                action: { type: Type.STRING, description: "One of: UPDATE_TRAIN, APPLY_FILTER, CLEAR_FILTER, CHAT, SHOW_FORM, ERROR" },
+                payload: { 
+                  type: Type.OBJECT,
+                  description: "Parameters for the action",
+                  properties: {
+                    trainId: { type: Type.STRING },
+                    updates: { type: Type.OBJECT, properties: { status: { type: Type.STRING }, line: { type: Type.STRING } } },
+                    text: { type: Type.STRING },
+                    message: { type: Type.STRING },
+                    field: { type: Type.STRING },
+                    value: { type: Type.STRING },
+                    formType: { type: Type.STRING }
+                  }
+                }
+              },
+              required: ["action", "payload"]
+            },
+            confirmationText: { type: Type.STRING },
+            trainId: { type: Type.STRING }
+          },
+          required: ["action", "confirmationText"]
+        }
       },
     });
 
-    if (!response) {
-      throw new Error("No response received from the Gemini API.");
+    if (!response || !response.text) {
+      throw new Error("The AI service returned an empty response.");
     }
 
-    // Access the text property carefully
-    const responseText = response.text;
-    if (!responseText) {
-      throw new Error("The AI model returned an empty text response.");
-    }
-
-    const parsed = extractAndParseJSON(responseText);
+    const parsed = extractAndParseJSON(response.text);
     const sources = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
 
     return { ...parsed, sources };
   } catch (error: any) {
-    console.error("getAIAction failed:", error);
+    console.error("Gemini Service Error Detail:", error);
+    let message = error.message || "Unknown communication fault.";
     
-    const errorMessage = error.message?.includes("API_KEY") 
-      ? "Authentication Error: API Key is missing or invalid."
-      : `Intelligence Core Error: ${error.message || "Unknown error"}`;
+    if (message.includes("429") || message.includes("RESOURCE_EXHAUSTED")) {
+      message = "Quota Exceeded: The free tier limit has been reached. Please check your Vercel Environment Variables or wait a few minutes.";
+    } else if (message.includes("API key not valid")) {
+      message = "Invalid API Key: Please verify the API_KEY set in your deployment environment.";
+    }
 
     return {
-      action: { action: 'ERROR', payload: { message: errorMessage } },
-      confirmationText: "The system encountered a communication error."
+      action: { action: 'ERROR', payload: { message } },
+      confirmationText: "Intelligence core communication error."
     };
   }
 };
@@ -139,21 +134,34 @@ export const generateSchedule = async (trainsets: Trainset[]): Promise<ScheduleP
       contents: `Fleet Data: ${JSON.stringify(trainsets)}`,
       config: {
         responseMimeType: "application/json",
-        systemInstruction: "Generate a Kochi Metro induction schedule. Priorities: 1. Maximize Revenue Service. 2. Balance mileage. 3. Resolve all expired alerts. Return JSON {plan: [], reasoning: ''}",
+        systemInstruction: "Generate a Kochi Metro induction schedule. Resolve all expired alerts.",
         temperature: 0.2,
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            plan: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  trainId: { type: Type.STRING },
+                  status: { type: Type.STRING },
+                  line: { type: Type.STRING }
+                },
+                required: ["trainId", "status"]
+              }
+            },
+            reasoning: { type: Type.STRING }
+          },
+          required: ["plan", "reasoning"]
+        }
       },
     });
     
-    if (!response || !response.text) {
-      throw new Error("Empty or missing response during schedule generation.");
-    }
-
+    if (!response || !response.text) throw new Error("No schedule data received.");
     return extractAndParseJSON(response.text);
   } catch (error: any) {
-    console.error("generateSchedule failed:", error);
-    return { 
-      plan: [], 
-      reasoning: "Automated induction planning is currently unavailable: " + (error.message || "Unknown fault")
-    };
+    console.error("Schedule Generation Error:", error);
+    return { plan: [], reasoning: `Failed to generate plan: ${error.message}` };
   }
 };

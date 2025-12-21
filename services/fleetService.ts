@@ -26,6 +26,8 @@ export const fleetService = {
       // Sort by ID naturally (e.g., T-101, T-102...)
       trainsets.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
       callback(trainsets);
+    }, (error) => {
+      console.error("Error in trainsets snapshot listener:", error);
     });
   },
 
@@ -35,18 +37,29 @@ export const fleetService = {
     return onSnapshot(q, (snapshot) => {
       const logs = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as ActivityLog));
       callback(logs);
+    }, (error) => {
+      console.error("Error in logs snapshot listener:", error);
     });
   },
 
   // Update a specific trainset in Firestore
   updateTrainset: async (trainId: string, updates: Partial<Trainset>) => {
-    const docRef = doc(db, TRAINSETS_COLLECTION, trainId);
-    await updateDoc(docRef, updates);
+    try {
+      const docRef = doc(db, TRAINSETS_COLLECTION, trainId);
+      await updateDoc(docRef, updates);
+    } catch (error) {
+      console.error(`Failed to update trainset ${trainId}:`, error);
+      throw error;
+    }
   },
 
   // Add a new activity log to Firestore
   addLog: async (log: Omit<ActivityLog, 'id'>) => {
-    await addDoc(collection(db, LOGS_COLLECTION), log);
+    try {
+      await addDoc(collection(db, LOGS_COLLECTION), log);
+    } catch (error) {
+      console.error("Failed to add activity log:", error);
+    }
   },
 
   // Seed the database if empty
@@ -63,7 +76,8 @@ export const fleetService = {
         await batch.commit();
       }
     } catch (error) {
-      console.error("Error seeding database:", error);
+      console.error("Error seeding database (check Firebase permissions):", error);
+      // We don't throw here to allow the app to attempt to load existing data if seeding fails
     }
   }
 };

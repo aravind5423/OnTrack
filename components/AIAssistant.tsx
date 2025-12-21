@@ -3,8 +3,6 @@ import { getAIAction } from '../services/geminiService';
 import { AIAction, ChatMessage, Trainset, ConfirmableAction, GroundingChunk } from '../types';
 import { SendIcon } from './icons/SendIcon';
 import { BotIcon } from './icons/BotIcon';
-import { CheckIcon } from './icons/CheckIcon';
-import { XIcon } from './icons/XIcon';
 
 interface AIAssistantProps {
   onAction: (action: AIAction) => void;
@@ -42,7 +40,7 @@ const LoadingIndicator = () => (
 
 export const AIAssistant: React.FC<AIAssistantProps> = ({ onAction, fullTrainsetData, onHighlightTrain, onShowForm }) => {
   const [messages, setMessages] = useState<ChatMessage[]>([
-    { sender: 'ai', text: 'OnTrack AI operational. I have access to real-time rail intelligence and your fleet database. How can I help?' }
+    { sender: 'ai', text: 'OnTrack AI operational. How can I help with your fleet today?' }
   ]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -70,15 +68,14 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ onAction, fullTrainset
       if (action.action === 'CHAT') {
         setMessages(prev => [...prev, { sender: 'ai', text: (action.payload as any).text || confirmationText, trainId, sources }]);
       } else if (action.action === 'ERROR') {
-        const errorText = action.payload?.message || "Internal error encountered.";
-        setMessages(prev => [...prev, { sender: 'ai', text: errorText }]);
+        setMessages(prev => [...prev, { sender: 'ai', text: `⚠️ ${action.payload.message}` }]);
       } else {
         setMessages(prev => [...prev, { sender: 'ai', text: confirmationText, trainId, sources }]);
         setPendingAction(action as ConfirmableAction);
         setPendingConfirmationText(confirmationText);
       }
-    } catch (error) {
-      setMessages(prev => [...prev, { sender: 'ai', text: "Operational Error. Reconnecting..." }]);
+    } catch (error: any) {
+      setMessages(prev => [...prev, { sender: 'ai', text: `❌ System Error: ${error.message || "Failed to contact intelligence core."}` }]);
     } finally {
       setIsLoading(false);
     }
@@ -93,7 +90,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ onAction, fullTrainset
             <div className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
               msg.sender === 'user' ? 'bg-slate-900 rounded-br-none text-white' : 
               msg.sender === 'system' ? 'bg-slate-50 italic text-slate-400 text-center w-full rounded-lg text-xs' :
-              'bg-slate-100 rounded-bl-none text-slate-800'
+              'bg-slate-100 rounded-bl-none text-slate-800 border border-slate-200'
             }`}>
               {msg.text}
               {msg.sources && msg.sources.length > 0 && (
@@ -114,16 +111,16 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ onAction, fullTrainset
         {isLoading && <LoadingIndicator />}
         {pendingAction && (
           <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-lg animate-fade-in">
-            <h4 className="text-xs font-black uppercase text-slate-400 mb-2">Execute Operational Order?</h4>
+            <h4 className="text-xs font-black uppercase text-slate-400 mb-2">Execute Order?</h4>
             <p className="text-xs text-slate-600 mb-3">{pendingConfirmationText}</p>
             <div className="flex gap-2">
               <button onClick={() => { 
                 if (pendingAction.action === 'SHOW_FORM') onShowForm(pendingAction as any); else onAction(pendingAction);
-                setMessages(prev => [...prev, { sender: 'system', text: 'Action Confirmed.' }]);
+                setMessages(prev => [...prev, { sender: 'system', text: 'Confirmed.' }]);
                 setPendingAction(null);
               }} className="flex-1 py-2 bg-blue-600 text-white rounded-lg text-[11px] font-bold uppercase hover:bg-blue-700">Confirm</button>
               <button onClick={() => {
-                setMessages(prev => [...prev, { sender: 'system', text: 'Action Aborted.' }]);
+                setMessages(prev => [...prev, { sender: 'system', text: 'Aborted.' }]);
                 setPendingAction(null);
               }} className="flex-1 py-2 border border-slate-200 rounded-lg text-[11px] font-bold uppercase hover:bg-slate-100">Cancel</button>
             </div>
@@ -136,7 +133,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ onAction, fullTrainset
             value={input} 
             onChange={e => setInput(e.target.value)} 
             placeholder="Type command or search..." 
-            className="w-full pl-4 pr-12 py-3 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900 text-sm shadow-sm"
+            className="w-full pl-4 pr-12 py-3 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900 text-sm shadow-sm transition-all focus:border-slate-400"
             disabled={isLoading || !!pendingAction}
           />
           <button type="submit" className="absolute right-2 top-1/2 -translate-y-1/2 w-9 h-9 bg-slate-900 rounded-lg text-white hover:bg-black disabled:bg-slate-200 transition-colors shadow-sm flex items-center justify-center">

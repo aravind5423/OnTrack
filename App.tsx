@@ -55,15 +55,36 @@ const App: React.FC = () => {
   }, [route]);
 
   useEffect(() => {
-    if (!user) return;
-    fleetService.seedDatabaseIfEmpty().then(() => {
-      const unsubTrains = fleetService.subscribeToTrainsets(setTrainsets);
-      const unsubLogs = fleetService.subscribeToLogs(setLogs);
-      return () => {
-        unsubTrains();
-        unsubLogs();
-      };
-    });
+    if (!user) {
+      setTrainsets([]);
+      setLogs([]);
+      return;
+    }
+
+    let unsubTrains: (() => void) | undefined;
+    let unsubLogs: (() => void) | undefined;
+
+    // Use a separate async function to handle seeding and then subscribe
+    const initializeData = async () => {
+      try {
+        await fleetService.seedDatabaseIfEmpty();
+        // Check if user is still logged in before subscribing
+        if (auth.currentUser) {
+          unsubTrains = fleetService.subscribeToTrainsets(setTrainsets);
+          unsubLogs = fleetService.subscribeToLogs(setLogs);
+        }
+      } catch (error) {
+        console.error("Failed to initialize fleet data:", error);
+      }
+    };
+
+    initializeData();
+
+    // Correctly return the cleanup function synchronously
+    return () => {
+      if (unsubTrains) unsubTrains();
+      if (unsubLogs) unsubLogs();
+    };
   }, [user]);
 
   const addLog = async (action: string, details: string, type: 'manual' | 'ai' | 'system' = 'manual') => {
@@ -85,13 +106,12 @@ const App: React.FC = () => {
         if (train) {
           const finalUpdates: Partial<Trainset> = { ...aiUpdates };
           
-          // Logic Fix: Synchronize Line and Status if not explicitly provided
           if (finalUpdates.line && !finalUpdates.status) {
             finalUpdates.status = ServiceStatus.REVENUE_SERVICE;
           } else if (finalUpdates.status && finalUpdates.status !== ServiceStatus.REVENUE_SERVICE) {
-            finalUpdates.line = null; // Clear line for standby/maintenance
+            finalUpdates.line = null;
           } else if (finalUpdates.status === ServiceStatus.REVENUE_SERVICE && !finalUpdates.line && !train.line) {
-            finalUpdates.line = Line.BLUE; // Default if entering service
+            finalUpdates.line = Line.BLUE;
           }
           
           await fleetService.updateTrainset(train.id, finalUpdates);
@@ -149,7 +169,6 @@ const App: React.FC = () => {
         t.maximoStatus === MaximoStatus.IN_MAINTENANCE
       );
     }
-    // Cast to keyof Trainset as 'alerts' case is handled above
     const field = filter.field as keyof Trainset;
     return trainsets.filter(t => t[field] == filter.value);
   }, [trainsets, filter]);

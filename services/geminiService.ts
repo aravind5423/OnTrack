@@ -2,14 +2,11 @@ import { GoogleGenAI, Type } from "@google/genai";
 import { Trainset, AIAction, SchedulePlan, ServiceStatus, Line, GroundingChunk } from '../types';
 
 /**
- * Creates a fresh instance of the AI client using the environment variable.
+ * Strictly follows the @google/genai SDK guidelines for client initialization.
+ * The apiKey is injected at build-time by Vite's 'define' configuration.
  */
 function createAiClient(): GoogleGenAI {
-  const apiKey = process.env.API_KEY;
-  if (!apiKey) {
-    console.warn("Gemini API Key is missing. Check your environment variables / Vercel settings.");
-  }
-  return new GoogleGenAI({ apiKey: apiKey || '' });
+  return new GoogleGenAI({ apiKey: process.env.API_KEY as string });
 }
 
 // Basic/General tasks use gemini-3-flash-preview (Free Tier optimized)
@@ -96,7 +93,7 @@ export const getAIAction = async (prompt: string, trainsets: Trainset[]): Promis
             confirmationText: { type: Type.STRING },
             trainId: { type: Type.STRING }
           },
-          required: ["action", "confirmationText"]
+          required: ["action", "payload", "confirmationText"]
         }
       },
     });
@@ -116,7 +113,7 @@ export const getAIAction = async (prompt: string, trainsets: Trainset[]): Promis
     if (message.includes("429") || message.includes("RESOURCE_EXHAUSTED")) {
       message = "Quota Exceeded: The free tier limit has been reached. Please check your Vercel Environment Variables or wait a few minutes.";
     } else if (message.includes("API key not valid")) {
-      message = "Invalid API Key: Please verify the API_KEY set in your deployment environment.";
+      message = "Invalid API Key: Please verify the GEMINI_API_KEY set in your Vercel project environment.";
     }
 
     return {

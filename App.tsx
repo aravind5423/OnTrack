@@ -1,3 +1,4 @@
+
 import React, { useState, useMemo, useEffect } from 'react';
 import { Dashboard } from './components/Dashboard';
 import { AIAssistant } from './components/AIAssistant';
@@ -55,33 +56,36 @@ const App: React.FC = () => {
   }, [route]);
 
   useEffect(() => {
+    let isMounted = true;
+    let unsubTrains: (() => void) | undefined;
+    let unsubLogs: (() => void) | undefined;
+
     if (!user) {
       setTrainsets([]);
       setLogs([]);
       return;
     }
 
-    let unsubTrains: (() => void) | undefined;
-    let unsubLogs: (() => void) | undefined;
-
-    // Use a separate async function to handle seeding and then subscribe
-    const initializeData = async () => {
+    // Subscription logic wrapped to handle async initialization safely
+    const setupSubscriptions = async () => {
       try {
+        // Ensure the DB is seeded for the new user if it's empty
         await fleetService.seedDatabaseIfEmpty();
-        // Check if user is still logged in before subscribing
-        if (auth.currentUser) {
+        
+        // Double check we are still mounted and logged in before starting listeners
+        if (isMounted && auth.currentUser) {
           unsubTrains = fleetService.subscribeToTrainsets(setTrainsets);
           unsubLogs = fleetService.subscribeToLogs(setLogs);
         }
       } catch (error) {
-        console.error("Failed to initialize fleet data:", error);
+        console.error("Critical: Subscription setup failed:", error);
       }
     };
 
-    initializeData();
+    setupSubscriptions();
 
-    // Correctly return the cleanup function synchronously
     return () => {
+      isMounted = false;
       if (unsubTrains) unsubTrains();
       if (unsubLogs) unsubLogs();
     };

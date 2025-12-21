@@ -1,3 +1,4 @@
+
 import { 
   collection, 
   onSnapshot, 
@@ -10,7 +11,7 @@ import {
   writeBatch,
   addDoc
 } from "firebase/firestore";
-import { db } from "./firebase";
+import { db, auth } from "./firebase";
 import { Trainset, ActivityLog } from "../types";
 import { INITIAL_TRAINSETS } from "../constants";
 
@@ -27,7 +28,10 @@ export const fleetService = {
       trainsets.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
       callback(trainsets);
     }, (error) => {
-      console.error("Error in trainsets snapshot listener:", error);
+      // Graceful error handling for snapshots, often occurs right at logout
+      if (error.code !== 'permission-denied') {
+        console.error("Error in trainsets snapshot listener:", error);
+      }
     });
   },
 
@@ -38,7 +42,10 @@ export const fleetService = {
       const logs = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as ActivityLog));
       callback(logs);
     }, (error) => {
-      console.error("Error in logs snapshot listener:", error);
+      // Graceful error handling for snapshots
+      if (error.code !== 'permission-denied') {
+        console.error("Error in logs snapshot listener:", error);
+      }
     });
   },
 
@@ -64,6 +71,9 @@ export const fleetService = {
 
   // Seed the database if empty
   seedDatabaseIfEmpty: async () => {
+    // Only attempt seeding if we have an authenticated session
+    if (!auth.currentUser) return;
+
     try {
       const snapshot = await getDocs(collection(db, TRAINSETS_COLLECTION));
       if (snapshot.empty) {
@@ -76,8 +86,8 @@ export const fleetService = {
         await batch.commit();
       }
     } catch (error) {
+      // Log seeding errors specifically as they usually relate to Firebase Rules
       console.error("Error seeding database (check Firebase permissions):", error);
-      // We don't throw here to allow the app to attempt to load existing data if seeding fails
     }
   }
 };

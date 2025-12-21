@@ -142,8 +142,16 @@ const App: React.FC = () => {
 
   const filteredTrainsets = useMemo(() => {
     if (!filter) return trainsets;
-    if (filter.field === 'alerts') return trainsets.filter(t => t.jobCardStatus === JobCardStatus.OPEN || t.certificates.some(c => c.status === CertificateStatus.EXPIRED) || t.maximoStatus === MaximoStatus.IN_MAINTENANCE);
-    return trainsets.filter(t => t[filter.field] == filter.value);
+    if (filter.field === 'alerts') {
+      return trainsets.filter(t => 
+        t.jobCardStatus === JobCardStatus.OPEN || 
+        t.certificates.some(c => c.status === CertificateStatus.EXPIRED) || 
+        t.maximoStatus === MaximoStatus.IN_MAINTENANCE
+      );
+    }
+    // Cast to keyof Trainset as 'alerts' case is handled above
+    const field = filter.field as keyof Trainset;
+    return trainsets.filter(t => t[field] == filter.value);
   }, [trainsets, filter]);
 
   if (isInitializing) return <div className="flex h-screen items-center justify-center bg-white"><div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-gray-900"></div></div>;

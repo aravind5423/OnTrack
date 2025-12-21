@@ -70,8 +70,9 @@ export const getAIAction = async (prompt: string, trainsets: Trainset[]): Promis
       },
     });
 
-    const text = response.text.replace(/```json|```/g, '').trim();
-    const parsed = JSON.parse(text);
+    const responseText = response.text || '{"action": {"action": "CHAT", "payload": {"text": "I received an empty response from the intelligence core."}}, "confirmationText": "Empty response received."}';
+    const cleanText = responseText.replace(/```json|```/g, '').trim();
+    const parsed = JSON.parse(cleanText);
     const sources = response.candidates?.[0]?.groundingMetadata?.groundingChunks;
 
     return { ...parsed, sources };
@@ -94,5 +95,8 @@ export const generateSchedule = async (trainsets: Trainset[]): Promise<ScheduleP
       temperature: 0.2,
     },
   });
-  return JSON.parse(response.text.replace(/```json|```/g, ''));
+  
+  const responseText = response.text || '{"plan": [], "reasoning": "Could not generate a plan due to empty model response."}';
+  const cleanText = responseText.replace(/```json|```/g, '').trim();
+  return JSON.parse(cleanText);
 };

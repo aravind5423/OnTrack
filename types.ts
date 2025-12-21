@@ -36,7 +36,6 @@ export enum MaximoStatus {
   IN_MAINTENANCE = 'In Maintenance',
 }
 
-
 export interface Certificate {
   department: 'Rolling-Stock' | 'Signalling' | 'Telecom';
   status: CertificateStatus;
@@ -63,12 +62,20 @@ export interface Trainset {
 
 export type TrainsetKey = keyof Trainset | 'alerts';
 
+export interface GroundingChunk {
+  web?: {
+    uri: string;
+    title: string;
+  };
+}
+
 export type ConfirmableAction =
-  | { action: 'UPDATE_TRAIN'; payload: { trainId: string; field: string; value: any } }
+  | { action: 'UPDATE_TRAIN'; payload: { trainId: string; updates: Partial<Trainset> } }
   | { action: 'APPLY_FILTER'; payload: { field: string; value: any } }
   | { action: 'CLEAR_FILTER'; payload: Record<string, never> }
   | { action: 'SUGGEST_PLAN'; payload: Array<{ trainId: string; field: string; value: any }> }
-  | { action: 'SHOW_FORM'; payload: { formType: 'RENEW_CERTIFICATE' | 'CLOSE_JOB_CARD'; trainId: string; details: any } };
+  | { action: 'SHOW_FORM'; payload: { formType: 'RENEW_CERTIFICATE' | 'CLOSE_JOB_CARD'; trainId: string; details: any } }
+  | { action: 'CHAT'; payload: { text: string } };
 
 export type AIAction =
   | ConfirmableAction
@@ -84,6 +91,16 @@ export interface ChatMessage {
   text: string;
   action?: ConfirmableAction;
   trainId?: string;
+  sources?: GroundingChunk[];
+}
+
+export interface ActivityLog {
+  id: string;
+  timestamp: string;
+  user: string;
+  action: string;
+  details: string;
+  type: 'manual' | 'ai' | 'system';
 }
 
 export interface ScheduleUpdate {

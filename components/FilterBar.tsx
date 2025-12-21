@@ -18,8 +18,6 @@ const filterOptions: { label: string; value: ServiceStatus | 'ALL' }[] = [
 ];
 
 export const FilterBar: React.FC<FilterBarProps> = ({ activeFilter, setFilter, clearFilter, onGenerateSchedule }) => {
-    
-    // A preset filter is one that corresponds to one of the main buttons.
     const isPresetActive = activeFilter?.field === 'status';
 
     const handleFilterClick = (value: ServiceStatus | 'ALL') => {
@@ -36,20 +34,19 @@ export const FilterBar: React.FC<FilterBarProps> = ({ activeFilter, setFilter, c
     }
 
     return (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-3">
-                <span className="text-base font-semibold text-slate-600 mr-2">Filters:</span>
+        <div className="flex flex-wrap items-center justify-between gap-6 bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-black uppercase tracking-widest text-slate-400 mr-2">Quick View</span>
                 {filterOptions.map(option => {
                     const isActive = getIsActive(option.value);
-                    
                     return (
                         <button
                             key={option.label}
                             onClick={() => handleFilterClick(option.value)}
-                            className={`px-4 py-2 text-sm font-semibold rounded-full transition-colors duration-200 ${
+                            className={`px-5 py-2 text-xs font-bold rounded-xl transition-all duration-300 ${
                                 isActive 
-                                ? 'bg-slate-900 text-white'
-                                : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-300'
+                                ? 'bg-slate-900 text-white shadow-lg shadow-slate-200'
+                                : 'bg-slate-50 text-slate-500 hover:bg-slate-100'
                             }`}
                         >
                             {option.label}
@@ -57,12 +54,11 @@ export const FilterBar: React.FC<FilterBarProps> = ({ activeFilter, setFilter, c
                     );
                 })}
 
-                {/* This section now correctly displays ANY filter that isn't a status preset button */}
                 {activeFilter && !isPresetActive && (
-                     <div className="bg-blue-100 text-blue-800 text-sm font-semibold px-4 py-2 rounded-full flex items-center gap-2 animate-fade-in border border-blue-200">
-                        <span>AI Filter: <span className="font-bold capitalize">{activeFilter.field} = {String(activeFilter.value)}</span></span>
-                        <button onClick={clearFilter} className="ml-1 p-0.5 rounded-full text-blue-500 hover:bg-blue-200 hover:text-blue-800 transition-colors">
-                            <XIcon className="w-4 h-4" />
+                     <div className="bg-blue-600 text-white text-[10px] font-black uppercase tracking-wider px-4 py-2 rounded-xl flex items-center gap-2 animate-fade-in shadow-lg shadow-blue-100">
+                        <span>{activeFilter.field}: {String(activeFilter.value)}</span>
+                        <button onClick={clearFilter} className="hover:opacity-70 transition-opacity">
+                            <XIcon className="w-3.5 h-3.5" />
                         </button>
                     </div>
                 )}
@@ -70,10 +66,12 @@ export const FilterBar: React.FC<FilterBarProps> = ({ activeFilter, setFilter, c
             
             <button
                 onClick={onGenerateSchedule}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-full transition-colors duration-200 bg-blue-600 text-white hover:bg-blue-700 shadow-sm"
+                className="group relative inline-flex items-center gap-3 px-8 py-3.5 text-xs font-black uppercase tracking-widest rounded-2xl transition-all duration-500 bg-slate-900 text-white hover:bg-black hover:shadow-2xl overflow-hidden"
             >
-                <SparklesIcon className="w-4 h-4" />
-                Generate Schedule
+                <div className="absolute inset-0 bg-gradient-to-r from-blue-600/20 to-purple-600/20 opacity-0 group-hover:opacity-100 transition-opacity" />
+                <SparklesIcon className="w-4 h-4 relative z-10 animate-pulse text-blue-400" />
+                <span className="relative z-10">Generate Schedule</span>
+                <div className="absolute bottom-0 left-0 h-1 w-full bg-gradient-to-r from-blue-500 to-purple-500 scale-x-0 group-hover:scale-x-100 transition-transform origin-left duration-700" />
             </button>
         </div>
     );

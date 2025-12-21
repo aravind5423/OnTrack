@@ -1,10 +1,9 @@
-
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Dashboard } from './components/Dashboard';
 import { AIAssistant } from './components/AIAssistant';
+import { ActivityFeed } from './components/ActivityFeed';
 import { Header } from './components/Header';
-import { Trainset, AIAction, Filter, TrainsetKey, ServiceStatus, JobCardStatus, CertificateStatus, MaximoStatus, CleaningStatus, ScheduleUpdate } from './types';
-import { INITIAL_TRAINSETS } from './constants';
+import { Trainset, AIAction, Filter, TrainsetKey, ServiceStatus, JobCardStatus, CertificateStatus, MaximoStatus, CleaningStatus, ScheduleUpdate, ActivityLog, Line } from './types';
 import { StatusSummary } from './components/StatusSummary';
 import { FilterBar } from './components/FilterBar';
 import { ActionModal } from './components/ActionModal';
@@ -13,6 +12,9 @@ import { LoginPage } from './components/LoginPage';
 import { generateSchedule } from './services/geminiService';
 import { GenerationLoader } from './components/GenerationLoader';
 import { ScheduleConfirmationModal } from './components/ScheduleConfirmationModal';
+import { auth } from './services/firebase';
+import { onAuthStateChanged, User } from 'firebase/auth';
+import { fleetService } from './services/fleetService';
 
 type ModalState = {
   isOpen: true;
@@ -25,46 +27,94 @@ type AppRoute = 'landing' | 'login' | 'dashboard';
 
 const App: React.FC = () => {
   const [route, setRoute] = useState<AppRoute>('landing');
-  const [trainsets, setTrainsets] = useState<Trainset[]>(INITIAL_TRAINSETS);
+  const [user, setUser] = useState<User | null>(null);
+  const [isInitializing, setIsInitializing] = useState(true);
+  const [sidebarTab, setSidebarTab] = useState<'ai' | 'logs'>('ai');
+
+  const [trainsets, setTrainsets] = useState<Trainset[]>([]);
   const [filter, setFilter] = useState<Filter | null>(null);
   const [highlightedTrainId, setHighlightedTrainId] = useState<string | null>(null);
   const [modalState, setModalState] = useState<ModalState>({ isOpen: false });
+  const [logs, setLogs] = useState<ActivityLog[]>([]);
 
   const [isGeneratingSchedule, setIsGeneratingSchedule] = useState(false);
   const [schedulePlan, setSchedulePlan] = useState<ScheduleUpdate[] | null>(null);
   const [scheduleReasoning, setScheduleReasoning] = useState<string | null>(null);
 
-  const handleAIAction = (action: AIAction) => {
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
+      if (firebaseUser) {
+        setRoute('dashboard');
+      } else if (route === 'dashboard') {
+        setRoute('landing');
+      }
+      setIsInitializing(false);
+    });
+    return () => unsubscribe();
+  }, [route]);
+
+  useEffect(() => {
+    if (!user) return;
+    fleetService.seedDatabaseIfEmpty().then(() => {
+      const unsubTrains = fleetService.subscribeToTrainsets(setTrainsets);
+      const unsubLogs = fleetService.subscribeToLogs(setLogs);
+      return () => {
+        unsubTrains();
+        unsubLogs();
+      };
+    });
+  }, [user]);
+
+  const addLog = async (action: string, details: string, type: 'manual' | 'ai' | 'system' = 'manual') => {
+    await fleetService.addLog({
+      timestamp: new Date().toISOString(),
+      user: user?.email || 'System',
+      action,
+      details,
+      type
+    });
+  };
+
+  const handleAIAction = async (action: AIAction) => {
     switch (action.action) {
       case 'UPDATE_TRAIN': {
-        const { trainId, field, value } = action.payload;
-        setTrainsets(prevTrainsets =>
-          prevTrainsets.map(t =>
-            t.id === trainId ? { ...t, [field]: value } : t
-          )
-        );
+        const { trainId, updates: aiUpdates } = action.payload;
+        const train = trainsets.find(t => t.id.toUpperCase() === trainId.toUpperCase());
+        
+        if (train) {
+          const finalUpdates: Partial<Trainset> = { ...aiUpdates };
+          
+          // Logic Fix: Synchronize Line and Status if not explicitly provided
+          if (finalUpdates.line && !finalUpdates.status) {
+            finalUpdates.status = ServiceStatus.REVENUE_SERVICE;
+          } else if (finalUpdates.status && finalUpdates.status !== ServiceStatus.REVENUE_SERVICE) {
+            finalUpdates.line = null; // Clear line for standby/maintenance
+          } else if (finalUpdates.status === ServiceStatus.REVENUE_SERVICE && !finalUpdates.line && !train.line) {
+            finalUpdates.line = Line.BLUE; // Default if entering service
+          }
+          
+          await fleetService.updateTrainset(train.id, finalUpdates);
+          
+          const detailStr = Object.entries(finalUpdates)
+            .map(([k, v]) => `${k} to ${v}`)
+            .join(', ');
+          addLog(`AI Operation`, `Updated ${train.id}: ${detailStr}`, 'ai');
+          
+          setHighlightedTrainId(train.id);
+          setTimeout(() => setHighlightedTrainId(null), 3000);
+        }
         break;
       }
       case 'APPLY_FILTER': {
         const { field, value } = action.payload;
         setFilter({ field: field as TrainsetKey, value });
+        addLog(`AI Filter`, `${field} filtered by ${value}`, 'ai');
         break;
       }
       case 'CLEAR_FILTER': {
         setFilter(null);
-        break;
-      }
-      case 'SUGGEST_PLAN': {
-        setTrainsets(prevTrainsets => {
-          let newTrainsets = [...prevTrainsets];
-          action.payload.forEach(({ trainId, field, value }) => {
-            const index = newTrainsets.findIndex(t => t.id === trainId);
-            if (index !== -1) {
-              newTrainsets[index] = { ...newTrainsets[index], [field]: value };
-            }
-          });
-          return newTrainsets;
-        });
+        addLog(`AI Filter`, `Cleared all constraints`, 'ai');
         break;
       }
       case 'SHOW_FORM': {
@@ -72,239 +122,121 @@ const App: React.FC = () => {
           isOpen: true, 
           formType: action.payload.formType, 
           trainId: action.payload.trainId, 
-          details: action.payload.details
+          details: action.payload.details 
         });
         break;
       }
-      default:
-        console.warn('Unknown AI action:', action);
     }
   };
   
-  const handleModalSubmit = (formData: Record<string, any>) => {
-    if (!modalState.isOpen) return;
-
-    const { formType, trainId } = modalState;
-    
-    setTrainsets(prev => prev.map(t => {
-      if (t.id !== trainId) return t;
-
-      const originalStatus = t.status;
-      let updatedTrain = { ...t };
-
-      if (formType === 'CLOSE_JOB_CARD') {
-        updatedTrain.jobCardStatus = JobCardStatus.CLOSED;
-      }
-      
-      if (formType === 'RENEW_CERTIFICATE') {
-        const department = modalState.details.department;
-        updatedTrain.certificates = t.certificates.map(cert => 
-          cert.department === department
-            ? { ...cert, status: CertificateStatus.VALID, validUntil: formData.validUntil }
-            : cert
-        );
-      }
-
-      // Re-evaluate status: if the last alert was just cleared, move from Maintenance to Standby.
-      const hasAlertsNow = 
-        updatedTrain.jobCardStatus === JobCardStatus.OPEN ||
-        updatedTrain.certificates.some(c => c.status === CertificateStatus.EXPIRED) ||
-        updatedTrain.maximoStatus === MaximoStatus.IN_MAINTENANCE;
-
-      if (originalStatus === ServiceStatus.MAINTENANCE && !hasAlertsNow) {
-        updatedTrain.status = ServiceStatus.STANDBY;
-        updatedTrain.line = null; // Ensure line is cleared
-      }
-      
-      return updatedTrain;
-    }));
-    
-    setModalState({ isOpen: false });
-  };
-
-  const handleStatusUpdate = (trainId: string, newStatus: ServiceStatus) => {
-    setTrainsets(prev => 
-        prev.map(t => {
-            if (t.id === trainId) {
-                const updatedTrain = { ...t, status: newStatus };
-                if (newStatus === ServiceStatus.STANDBY || newStatus === ServiceStatus.MAINTENANCE) {
-                    updatedTrain.line = null;
-                }
-                return updatedTrain;
-            }
-            return t;
-        })
-    );
-  };
-  
-  const handleSystemStatusUpdate = (
-    trainId: string, 
-    field: 'maximoStatus' | 'cleaningStatus', 
-    value: MaximoStatus | CleaningStatus
-  ) => {
-    setTrainsets(prev => 
-      prev.map(t => {
-        if (t.id === trainId) {
-          const originalStatus = t.status;
-          const updatedTrain = { ...t, [field]: value };
-          
-          // Re-check for any alerts on the newly updated train object
-          const hasAlertsNow = 
-            updatedTrain.jobCardStatus === JobCardStatus.OPEN ||
-            updatedTrain.certificates.some(c => c.status === CertificateStatus.EXPIRED) ||
-            updatedTrain.maximoStatus === MaximoStatus.IN_MAINTENANCE;
-
-          if (hasAlertsNow) {
-            // If any alert exists, it MUST be in Maintenance.
-            updatedTrain.status = ServiceStatus.MAINTENANCE;
-            updatedTrain.line = null; // Clear the line when moving to maintenance
-          } else if (originalStatus === ServiceStatus.MAINTENANCE && !hasAlertsNow) {
-            // If it WAS in maintenance and alerts are now cleared, move to Standby.
-            updatedTrain.status = ServiceStatus.STANDBY;
-            updatedTrain.line = null; // Ensure line is clear on standby
-          }
-          // Otherwise, the status remains unchanged (e.g., changing cleaning status on a healthy train).
-          
-          return updatedTrain;
-        }
-        return t;
-      })
-    );
-  };
-  
-  const handleRenewCertificate = (trainId: string, department: 'Rolling-Stock' | 'Signalling' | 'Telecom') => {
-    setModalState({
-      isOpen: true,
-      formType: 'RENEW_CERTIFICATE',
-      trainId: trainId,
-      details: { department }
-    });
-  };
-
-  const handleGenerateSchedule = async () => {
-    setIsGeneratingSchedule(true);
-    try {
-      const result = await generateSchedule(trainsets);
-      if (result) {
-        setSchedulePlan(result.plan);
-        setScheduleReasoning(result.reasoning);
-      }
-    } catch (error) {
-      console.error("Failed to generate schedule:", error);
-      // You could show an error toast/modal here
-    } finally {
-      setIsGeneratingSchedule(false);
-    }
-  };
-
-  const handleApplySchedule = () => {
-    if (!schedulePlan) return;
-    
-    const planMap = new Map(schedulePlan.map(p => [p.trainId, p]));
-
-    setTrainsets(prevTrainsets => 
-      prevTrainsets.map(t => {
-        if (planMap.has(t.id)) {
-          // FIX: Explicitly cast the result of planMap.get to ScheduleUpdate to resolve TS error.
-          const update = planMap.get(t.id) as ScheduleUpdate;
-          return { ...t, status: update.status, line: update.line };
-        }
-        return t;
-      })
-    );
-    
-    setSchedulePlan(null);
-    setScheduleReasoning(null);
+  const handleStatusUpdate = async (trainId: string, newStatus: ServiceStatus) => {
+    const train = trainsets.find(t => t.id === trainId);
+    if (!train) return;
+    const updates: Partial<Trainset> = {
+      status: newStatus,
+      line: newStatus === ServiceStatus.REVENUE_SERVICE ? (train.line || Line.BLUE) : null
+    };
+    await fleetService.updateTrainset(trainId, updates);
+    addLog(`Status Shift`, `${trainId} changed to ${newStatus}`, 'manual');
   };
 
   const filteredTrainsets = useMemo(() => {
-    if (!filter) {
-      return trainsets;
-    }
-    if (filter.field === 'alerts') {
-      return trainsets.filter(t => 
-        t.jobCardStatus === JobCardStatus.OPEN || 
-        t.certificates.some(c => c.status === CertificateStatus.EXPIRED) ||
-        t.maximoStatus === MaximoStatus.IN_MAINTENANCE
-      );
-    }
-    return trainsets.filter(t => {
-      const trainValue = t[filter.field];
-      if (typeof trainValue === 'string' && typeof filter.value === 'string') {
-        return trainValue.toLowerCase() === filter.value.toLowerCase();
-      }
-      if (typeof trainValue === 'number' && typeof filter.value === 'string') {
-        const numericValue = parseFloat(filter.value.replace(/[^\d.-]/g, ''));
-        if (filter.value.includes('>')) return trainValue > numericValue;
-        if (filter.value.includes('<')) return trainValue < numericValue;
-      }
-      return trainValue == filter.value;
-    });
+    if (!filter) return trainsets;
+    if (filter.field === 'alerts') return trainsets.filter(t => t.jobCardStatus === JobCardStatus.OPEN || t.certificates.some(c => c.status === CertificateStatus.EXPIRED) || t.maximoStatus === MaximoStatus.IN_MAINTENANCE);
+    return trainsets.filter(t => t[filter.field] == filter.value);
   }, [trainsets, filter]);
 
-  if (route === 'landing') {
+  if (isInitializing) return <div className="flex h-screen items-center justify-center bg-white"><div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-gray-900"></div></div>;
+
+  if (!user) {
+    if (route === 'login') return <LoginPage onLoginSuccess={() => setRoute('dashboard')} />;
     return <LandingPage onNavigateToLogin={() => setRoute('login')} />;
-  }
-  
-  if (route === 'login') {
-    return <LoginPage onLoginSuccess={() => setRoute('dashboard')} />;
   }
 
   return (
     <div className="flex h-screen bg-slate-50 text-slate-900 font-sans">
-      {/* Main content area */}
-      <main className="flex-1 h-screen overflow-y-auto">
-        <div className="max-w-7xl mx-auto p-6 md:p-8 space-y-8">
-          <Header />
+      <main className="flex-1 h-screen overflow-y-auto scroll-smooth">
+        <div className="max-w-7xl mx-auto p-6 md:p-8 space-y-10">
+          <Header user={user} />
           <StatusSummary trainsets={trainsets} />
           <FilterBar 
             activeFilter={filter} 
             setFilter={setFilter} 
             clearFilter={() => setFilter(null)}
-            onGenerateSchedule={handleGenerateSchedule}
+            onGenerateSchedule={async () => {
+              setIsGeneratingSchedule(true);
+              try {
+                const result = await generateSchedule(trainsets);
+                setSchedulePlan(result.plan);
+                setScheduleReasoning(result.reasoning);
+              } catch (e) {
+                console.error(e);
+              } finally {
+                setIsGeneratingSchedule(false);
+              }
+            }}
           />
           <Dashboard 
             trainsets={filteredTrainsets} 
             highlightedTrainId={highlightedTrainId} 
             onStatusUpdate={handleStatusUpdate}
-            onSystemStatusUpdate={handleSystemStatusUpdate}
-            onRenewCertificate={handleRenewCertificate}
+            onSystemStatusUpdate={async (tid, f, v) => {
+              await fleetService.updateTrainset(tid, { [f]: v });
+              addLog(`System Update`, `${tid} ${f} updated`, 'manual');
+            }}
+            onRenewCertificate={(tid, d) => setModalState({ isOpen: true, formType: 'RENEW_CERTIFICATE', trainId: tid, details: { department: d } })}
           />
         </div>
       </main>
 
-      {/* AI Assistant Sidebar */}
-      <aside className="w-[28rem] flex-shrink-0 h-screen bg-white border-l border-slate-200">
-        <AIAssistant
-          onAction={handleAIAction}
-          fullTrainsetData={trainsets}
-          onHighlightTrain={setHighlightedTrainId}
-          onShowForm={(action) => handleAIAction(action)}
-        />
+      <aside className="w-[28rem] flex-shrink-0 h-screen bg-white border-l border-slate-200 flex flex-col shadow-2xl z-20">
+        <div className="flex border-b border-slate-200 bg-slate-50/30">
+          <button onClick={() => setSidebarTab('ai')} className={`flex-1 py-5 text-[10px] font-black uppercase tracking-[0.2em] transition-all ${sidebarTab === 'ai' ? 'text-slate-900 border-b-2 border-slate-900 bg-white' : 'text-slate-400 hover:text-slate-600 hover:bg-white/50'}`}>Fleet Intelligence</button>
+          <button onClick={() => setSidebarTab('logs')} className={`flex-1 py-5 text-[10px] font-black uppercase tracking-[0.2em] transition-all ${sidebarTab === 'logs' ? 'text-slate-900 border-b-2 border-slate-900 bg-white' : 'text-slate-400 hover:text-slate-600 hover:bg-white/50'}`}>Audit Trail</button>
+        </div>
+        <div className="flex-1 overflow-hidden relative">
+          {sidebarTab === 'ai' ? (
+            <AIAssistant onAction={handleAIAction} fullTrainsetData={trainsets} onHighlightTrain={setHighlightedTrainId} onShowForm={handleAIAction} />
+          ) : (
+            <ActivityFeed logs={logs} />
+          )}
+        </div>
       </aside>
 
       {isGeneratingSchedule && <GenerationLoader />}
-
       {schedulePlan && scheduleReasoning && (
-        <ScheduleConfirmationModal
-          plan={schedulePlan}
-          reasoning={scheduleReasoning}
-          onConfirm={handleApplySchedule}
-          onClose={() => {
-            setSchedulePlan(null);
-            setScheduleReasoning(null);
-          }}
-        />
+        <ScheduleConfirmationModal plan={schedulePlan} reasoning={scheduleReasoning} onConfirm={async () => {
+          for (const update of schedulePlan) {
+            await fleetService.updateTrainset(update.trainId, { 
+              status: update.status, 
+              line: update.line 
+            });
+          }
+          addLog(`Induction Plan`, `AI schedule deployed to fleet`, 'system');
+          setSchedulePlan(null);
+          setScheduleReasoning(null);
+        }} onClose={() => { setSchedulePlan(null); setScheduleReasoning(null); }} />
       )}
 
       {modalState.isOpen && (
         <ActionModal 
-          isOpen={modalState.isOpen}
-          formType={modalState.formType}
-          trainId={modalState.trainId}
-          details={modalState.details}
+          {...modalState}
           onClose={() => setModalState({ isOpen: false })}
-          onSubmit={handleModalSubmit}
+          onSubmit={async (formData) => {
+            const train = trainsets.find(t => t.id === modalState.trainId);
+            if (modalState.formType === 'RENEW_CERTIFICATE' && train) {
+              const updatedCerts = train.certificates.map(c => 
+                c.department === modalState.details.department 
+                ? { ...c, status: CertificateStatus.VALID, validUntil: formData.validUntil } 
+                : c
+              );
+              await fleetService.updateTrainset(modalState.trainId, { certificates: updatedCerts });
+            } else if (modalState.formType === 'CLOSE_JOB_CARD') {
+              await fleetService.updateTrainset(modalState.trainId, { jobCardStatus: JobCardStatus.CLOSED });
+            }
+            addLog(`Maintenance`, `${modalState.formType} finalized for ${modalState.trainId}`, 'manual');
+            setModalState({ isOpen: false });
+          }}
         />
       )}
     </div>

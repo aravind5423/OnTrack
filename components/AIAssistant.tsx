@@ -70,7 +70,8 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ onAction, fullTrainset
       if (action.action === 'CHAT') {
         setMessages(prev => [...prev, { sender: 'ai', text: (action.payload as any).text || confirmationText, trainId, sources }]);
       } else if (action.action === 'ERROR') {
-        setMessages(prev => [...prev, { sender: 'ai', text: action.payload.message }]);
+        const errorText = action.payload?.message || "Internal error encountered.";
+        setMessages(prev => [...prev, { sender: 'ai', text: errorText }]);
       } else {
         setMessages(prev => [...prev, { sender: 'ai', text: confirmationText, trainId, sources }]);
         setPendingAction(action as ConfirmableAction);

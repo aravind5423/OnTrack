@@ -1,17 +1,19 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import { Trainset, AIAction, SchedulePlan, ServiceStatus, Line, GroundingChunk } from '../types';
 
-let ai: GoogleGenAI | null = null;
-
-function getAiInstance(): GoogleGenAI {
-  if (ai) return ai;
-  const API_KEY = process.env.API_KEY;
-  if (!API_KEY) throw new Error("API_KEY is missing.");
-  ai = new GoogleGenAI({ apiKey: API_KEY });
-  return ai;
+/**
+ * Creates a fresh instance of the AI client.
+ * Guidelines suggest creating this per-request to ensure the most up-to-date API key is used.
+ */
+function createAiClient(): GoogleGenAI {
+  const apiKey = process.env.API_KEY;
+  if (!apiKey || apiKey.trim() === '') {
+    throw new Error("API_KEY is missing. Please ensure it is set in your environment variables (e.g., Vercel Dashboard).");
+  }
+  return new GoogleGenAI({ apiKey });
 }
 
-const model = "gemini-3-pro-preview";
+const MODEL_NAME = "gemini-3-flash-preview";
 
 const systemInstruction = `You are OnTrack, an elite AI fleet assistant for Kochi Metro.
 You manage a fleet of trainsets.
@@ -56,11 +58,42 @@ export interface AIResponse {
   sources?: GroundingChunk[];
 }
 
+/**
+ * Robustly extracts and parses JSON from a string that might contain markdown or conversational filler.
+ */
+function extractAndParseJSON(input: any) {
+  // Ensure we are working with a string
+  const text = input ? String(input) : "";
+  
+  if (!text) {
+    throw new Error("Empty or invalid input for JSON parsing.");
+  }
+
+  try {
+    // Attempt direct parse first
+    return JSON.parse(text);
+  } catch (e) {
+    // Try to find the first '{' and last '}'
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    
+    if (start !== -1 && end !== -1) {
+      const jsonSnippet = text.substring(start, end + 1);
+      try {
+        return JSON.parse(jsonSnippet);
+      } catch (innerError) {
+        throw new Error("Extracted JSON snippet is malformed.");
+      }
+    }
+    throw new Error("No JSON structure found in response text.");
+  }
+}
+
 export const getAIAction = async (prompt: string, trainsets: Trainset[]): Promise<AIResponse> => {
   try {
-    const aiInstance = getAiInstance();
-    const response = await aiInstance.models.generateContent({
-      model: model,
+    const ai = createAiClient();
+    const response = await ai.models.generateContent({
+      model: MODEL_NAME,
       contents: `Current Fleet State: ${JSON.stringify(trainsets)}\n\nUser Order: ${prompt}`,
       config: {
         responseMimeType: "application/json",
@@ -70,33 +103,57 @@ export const getAIAction = async (prompt: string, trainsets: Trainset[]): Promis
       },
     });
 
-    const responseText = response.text || '{"action": {"action": "CHAT", "payload": {"text": "I received an empty response from the intelligence core."}}, "confirmationText": "Empty response received."}';
-    const cleanText = responseText.replace(/```json|```/g, '').trim();
-    const parsed = JSON.parse(cleanText);
-    const sources = response.candidates?.[0]?.groundingMetadata?.groundingChunks;
+    if (!response) {
+      throw new Error("No response received from the Gemini API.");
+    }
+
+    // Access the text property carefully
+    const responseText = response.text;
+    if (!responseText) {
+      throw new Error("The AI model returned an empty text response.");
+    }
+
+    const parsed = extractAndParseJSON(responseText);
+    const sources = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
 
     return { ...parsed, sources };
-  } catch (error) {
+  } catch (error: any) {
+    console.error("getAIAction failed:", error);
+    
+    const errorMessage = error.message?.includes("API_KEY") 
+      ? "Authentication Error: API Key is missing or invalid."
+      : `Intelligence Core Error: ${error.message || "Unknown error"}`;
+
     return {
-      action: { action: 'ERROR', payload: { message: "AI Engine encountered a logical fault." } },
-      confirmationText: "I'm having trouble processing that request. Please try again."
+      action: { action: 'ERROR', payload: { message: errorMessage } },
+      confirmationText: "The system encountered a communication error."
     };
   }
 };
 
 export const generateSchedule = async (trainsets: Trainset[]): Promise<SchedulePlan> => {
-  const aiInstance = getAiInstance();
-  const response = await aiInstance.models.generateContent({
-    model: model,
-    contents: `Fleet Data: ${JSON.stringify(trainsets)}`,
-    config: {
-      responseMimeType: "application/json",
-      systemInstruction: "Generate a Kochi Metro induction schedule. Priorities: 1. Maximize Revenue Service. 2. Balance mileage. 3. Resolve all expired alerts. Return JSON {plan: [], reasoning: ''}",
-      temperature: 0.2,
-    },
-  });
-  
-  const responseText = response.text || '{"plan": [], "reasoning": "Could not generate a plan due to empty model response."}';
-  const cleanText = responseText.replace(/```json|```/g, '').trim();
-  return JSON.parse(cleanText);
+  try {
+    const ai = createAiClient();
+    const response = await ai.models.generateContent({
+      model: MODEL_NAME,
+      contents: `Fleet Data: ${JSON.stringify(trainsets)}`,
+      config: {
+        responseMimeType: "application/json",
+        systemInstruction: "Generate a Kochi Metro induction schedule. Priorities: 1. Maximize Revenue Service. 2. Balance mileage. 3. Resolve all expired alerts. Return JSON {plan: [], reasoning: ''}",
+        temperature: 0.2,
+      },
+    });
+    
+    if (!response || !response.text) {
+      throw new Error("Empty or missing response during schedule generation.");
+    }
+
+    return extractAndParseJSON(response.text);
+  } catch (error: any) {
+    console.error("generateSchedule failed:", error);
+    return { 
+      plan: [], 
+      reasoning: "Automated induction planning is currently unavailable: " + (error.message || "Unknown fault")
+    };
+  }
 };
